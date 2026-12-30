@@ -1,0 +1,1669 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Máy Quét Mã Vạch Kho Hàng — Tự Trừ Tồn Kho</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @keyframes scanline {
+      0% { top: 12%; opacity: 0.35; }
+      50% { top: 86%; opacity: 0.95; }
+      100% { top: 12%; opacity: 0.35; }
+    }
+    @keyframes flashGreen {
+      0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 55%, transparent); }
+      100% { box-shadow: 0 0 0 12px transparent; }
+    }
+    @keyframes flashRed {
+      0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--error) 55%, transparent); }
+      100% { box-shadow: 0 0 0 12px transparent; }
+    }
+    .scan-laser {
+      animation: scanline 2.2s ease-in-out infinite;
+    }
+    .pulse-ok {
+      animation: flashGreen 0.55s ease-out;
+    }
+    .pulse-err {
+      animation: flashRed 0.55s ease-out;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    @media print {
+      body * { visibility: hidden !important; }
+      #print-area, #print-area * { visibility: visible !important; }
+      #print-area {
+        position: fixed;
+        inset: 0;
+        padding: 16px;
+        background: #ffffff !important;
+        color: #000000 !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0 min-h-screen">
+  <div id="app" class="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4">
+
+    <!-- Header & Quick Stats -->
+    <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--border)] pb-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border border-[var(--border)] bg-[var(--card)]">
+          <svg class="w-5 h-5 text-[var(--primary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+            <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+            <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+            <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+            <path d="M7 8v8" />
+            <path d="M11 8v8" />
+            <path d="M15 8v8" />
+            <path d="M17 8v8" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-semibold tracking-tight truncate">Máy Quét Mã Vạch Kho Hàng</h1>
+          <p class="text-xs text-[var(--muted-foreground)] truncate">Tít mã tự động trừ tồn kho · Hỗ trợ máy quét USB/Bluetooth & Camera</p>
+        </div>
+      </div>
+
+      <!-- Compact Live Summary Counters -->
+      <div class="grid grid-cols-3 gap-2 sm:flex sm:items-center sm:gap-2">
+        <div class="px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-center sm:text-left">
+          <div class="text-xs text-[var(--muted-foreground)]">Mặt hàng</div>
+          <div id="stat-skus" class="text-sm font-semibold tabular-nums">0</div>
+        </div>
+        <div class="px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-center sm:text-left">
+          <div class="text-xs text-[var(--muted-foreground)]">Tổng tồn</div>
+          <div id="stat-units" class="text-sm font-semibold tabular-nums">0</div>
+        </div>
+        <div class="px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-center sm:text-left">
+          <div class="text-xs text-[var(--muted-foreground)]">Cảnh báo</div>
+          <div id="stat-low" class="text-sm font-semibold tabular-nums">0</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs & Hardware Controls -->
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <nav class="flex items-center gap-1 p-1 rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto max-w-full" role="tablist">
+        <button id="tab-btn-scanner" onclick="switchTab('scanner')" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer">
+          Quét mã kho
+        </button>
+        <button id="tab-btn-inventory" onclick="switchTab('inventory')" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer">
+          Danh sách kho
+        </button>
+        <button id="tab-btn-history" onclick="switchTab('history')" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer">
+          Nhật ký quét
+        </button>
+      </nav>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-sound" onclick="toggleSound()" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:opacity-90 flex items-center gap-1.5 cursor-pointer" title="Bật/tắt tiếng bíp khi quét">
+          <span id="sound-icon"></span>
+          <span id="sound-label">Âm bíp: Bật</span>
+        </button>
+        <button id="btn-autofocus" onclick="toggleAutoFocus()" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:opacity-90 flex items-center gap-1.5 cursor-pointer" title="Luôn giữ con trỏ ở ô quét để dùng máy quét cầm tay liên tục">
+          <span id="autofocus-dot" class="w-2 h-2 rounded-full"></span>
+          <span id="autofocus-label">Khóa ô quét: Bật</span>
+        </button>
+        <button id="btn-reset-all" onclick="resetAllToFresh()" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:opacity-90 flex items-center gap-1.5 cursor-pointer" style="color: var(--error);" title="Xóa trắng toàn bộ kho, nhật ký và phiên quét như web mới lập">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6" />
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+            <path d="M10 11v6" />
+            <path d="M14 11v6" />
+            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+          </svg>
+          <span>Xóa hết dữ liệu</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ==================== TAB 1: SCANNER TERMINAL ==================== -->
+    <section id="view-scanner" class="space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+        <!-- Left / Main Scanner Terminal (7 cols) -->
+        <div class="lg:col-span-7 space-y-4 min-w-0">
+
+          <!-- Scanner Input Card -->
+          <div id="scanner-card" class="p-4 sm:p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-4">
+            <!-- Mode Switcher & Step Multiplier -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="inline-flex p-1 rounded-xl border border-[var(--border)] bg-[var(--background)]">
+                <button id="mode-out" onclick="setMode('out')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer">
+                  Xuất kho (Tự trừ)
+                </button>
+                <button id="mode-in" onclick="setMode('in')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer">
+                  Nhập kho (+Thêm)
+                </button>
+              </div>
+
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs text-[var(--muted-foreground)]">Mỗi lần quét:</span>
+                <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden bg-[var(--background)]">
+                  <button onclick="setStep(1)" data-step="1" class="step-btn px-2.5 py-1 text-xs font-mono font-semibold cursor-pointer">1</button>
+                  <button onclick="setStep(5)" data-step="5" class="step-btn px-2.5 py-1 text-xs font-mono font-semibold border-l border-[var(--border)] cursor-pointer">5</button>
+                  <button onclick="setStep(10)" data-step="10" class="step-btn px-2.5 py-1 text-xs font-mono font-semibold border-l border-[var(--border)] cursor-pointer">10</button>
+                </div>
+                <input id="custom-step" type="number" min="1" max="9999" value="1" onchange="setStep(this.value)" aria-label="Số lượng mỗi lần quét"
+                  class="w-14 px-2 py-1 text-xs font-mono text-center rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+              </div>
+            </div>
+
+            <!-- Barcode Input Box -->
+            <form onsubmit="handleManualSubmit(event)" class="space-y-2">
+              <label for="barcode-input" class="block text-xs font-medium text-[var(--muted-foreground)]">
+                Quét mã vạch bằng máy quét hoặc nhập mã rồi nhấn Enter
+              </label>
+              <div class="flex gap-2">
+                <div class="relative flex-1 min-w-0">
+                  <input id="barcode-input" type="text" autocomplete="off" autofocus
+                    placeholder="Sẵn sàng nhận mã vạch (VD: 8934563138165)..."
+                    class="w-full pl-3 pr-9 py-3 rounded-xl border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] placeholder-[var(--placeholder)] font-mono text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+                  <button type="button" onclick="clearBarcodeInput()" title="Xóa ô nhập"
+                    class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] px-1 cursor-pointer">
+                    ✕
+                  </button>
+                </div>
+                <button type="submit"
+                  class="px-4 py-3 rounded-xl text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 shrink-0 cursor-pointer">
+                  Quét
+                </button>
+                <button id="btn-camera" type="button" onclick="toggleCamera()"
+                  class="px-3 py-3 rounded-xl text-xs sm:text-sm font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 shrink-0 flex items-center gap-1.5 cursor-pointer"
+                  title="Mở camera quét mã vạch">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                    <circle cx="12" cy="13" r="3" />
+                  </svg>
+                  <span class="hidden sm:inline">Camera</span>
+                </button>
+              </div>
+            </form>
+
+            <!-- Camera Viewfinder (Hidden by default) -->
+            <div id="camera-panel" class="hidden space-y-2">
+              <div class="relative rounded-xl overflow-hidden border border-[var(--border)] bg-[var(--background)] aspect-video max-h-64 w-full flex items-center justify-center">
+                <video id="camera-video" class="w-full h-full object-cover" autoplay playsinline muted></video>
+                <!-- Laser Overlay -->
+                <div class="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div class="w-4/5 h-2/3 border-2 rounded-lg relative" style="border-color: color-mix(in srgb, var(--primary) 75%, transparent);">
+                    <div class="scan-laser absolute left-2 right-2 h-0.5" style="background: var(--error); box-shadow: 0 0 8px var(--error);"></div>
+                  </div>
+                </div>
+                <div id="camera-status-badge" class="absolute bottom-2 left-2 right-2 px-2.5 py-1 rounded-lg text-xs text-center backdrop-blur-sm"
+                  style="background: color-mix(in srgb, var(--background) 85%, transparent); color: var(--foreground);">
+                  Đang đưa mã vạch vào khung đỏ...
+                </div>
+              </div>
+              <div id="camera-fallback-msg" class="hidden p-3 rounded-xl text-xs border border-[var(--border)]"
+                style="background: color-mix(in srgb, var(--warning) 12%, transparent); color: var(--foreground);">
+              </div>
+            </div>
+
+            <!-- Last Scan Result Display (PDA Screen style) -->
+            <div id="last-scan-box" class="p-4 rounded-xl border border-[var(--border)] bg-[var(--background)]">
+              <div class="flex items-center justify-between gap-2 text-xs text-[var(--muted-foreground)] mb-2">
+                <span>KẾT QUẢ QUÉT GẦN NHẤT</span>
+                <span id="last-scan-time" class="font-mono">--:--:--</span>
+              </div>
+              <div id="last-scan-content" class="text-sm text-[var(--muted-foreground)] py-3 text-center">
+                Chưa có lượt quét nào. Hãy quét mã vạch hoặc bấm thử mã mẫu bên phải.
+              </div>
+            </div>
+          </div>
+
+          <!-- Sample Barcodes to Test Instantly -->
+          <div class="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-semibold">Tem mã vạch mẫu (Bấm để quét thử ngay)</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">Bấm vào thẻ tem để giả lập tít máy quét, hoặc giơ camera/máy quét thật vào tem</p>
+              </div>
+              <button onclick="switchTab('inventory')" class="text-xs font-medium hover:underline cursor-pointer" style="color: var(--link);">
+                Xem toàn bộ kho →
+              </button>
+            </div>
+            <div id="sample-barcodes-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+          </div>
+
+        </div>
+
+        <!-- Right / Session Feed (5 cols) -->
+        <div class="lg:col-span-5 space-y-4 min-w-0">
+          <div class="p-4 sm:p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-semibold">Phiên quét hiện tại</h2>
+                <p id="session-summary" class="text-xs text-[var(--muted-foreground)]">0 lượt quét trong phiên này</p>
+              </div>
+              <button onclick="undoLastScan()" id="btn-undo-top" disabled
+                class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed">
+                Hoàn tác gần nhất
+              </button>
+            </div>
+
+            <div id="session-feed" class="space-y-2 max-h-[420px] overflow-y-auto pr-0.5">
+              <div class="text-xs text-[var(--muted-foreground)] text-center py-8 border border-dashed border-[var(--border)] rounded-xl">
+                Lịch sử trừ/nhập kho của phiên làm việc sẽ hiện tại đây.
+              </div>
+            </div>
+          </div>
+
+          <!-- Low Stock Alert Panel -->
+          <div class="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-semibold">Hàng sắp hết / Đã hết</h2>
+              <span id="low-stock-badge" class="px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums">0</span>
+            </div>
+            <div id="low-stock-list" class="space-y-1.5 max-h-52 overflow-y-auto"></div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: INVENTORY MANAGEMENT ==================== -->
+    <section id="view-inventory" class="hidden space-y-4">
+      <div class="p-4 sm:p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-4">
+        <!-- Toolbar -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+            <input id="inv-search" type="text" oninput="renderInventory()" placeholder="Tìm tên hàng, mã vạch, kệ..."
+              class="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] text-sm text-[var(--foreground)] placeholder-[var(--placeholder)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+            <select id="inv-filter" onchange="renderInventory()"
+              class="px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] text-xs sm:text-sm text-[var(--foreground)] focus:outline-none">
+              <option value="all">Tất cả trạng thái</option>
+              <option value="ok">Còn hàng đủ</option>
+              <option value="low">Sắp hết hàng</option>
+              <option value="out">Hết hàng (= 0)</option>
+            </select>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="openProductModal()"
+              class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">
+              + Thêm hàng mới
+            </button>
+            <button onclick="exportInventoryCSV()"
+              class="px-3 py-2 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer">
+              Xuất Excel (CSV)
+            </button>
+            <label class="px-3 py-2 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer">
+              Nhập CSV
+              <input type="file" accept=".csv" class="hidden" onchange="importInventoryCSV(event)" />
+            </label>
+            <button onclick="resetDemoData()"
+              class="px-3 py-2 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">
+              Khôi phục mẫu
+            </button>
+          </div>
+        </div>
+
+        <!-- Inventory Table -->
+        <div class="overflow-x-auto rounded-xl border border-[var(--border)]">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="border-b border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]">
+                <th class="py-2.5 px-3 font-medium">Mã vạch</th>
+                <th class="py-2.5 px-3 font-medium">Sản phẩm</th>
+                <th class="py-2.5 px-3 font-medium hidden md:table-cell">Vị trí</th>
+                <th class="py-2.5 px-3 font-medium text-right">Tồn kho</th>
+                <th class="py-2.5 px-3 font-medium text-center">Trạng thái</th>
+                <th class="py-2.5 px-3 font-medium text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="inventory-tbody" class="divide-y divide-[var(--border)]"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: FULL LOG HISTORY ==================== -->
+    <section id="view-history" class="hidden space-y-4">
+      <div class="p-4 sm:p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm sm:text-base font-semibold">Nhật ký xuất / nhập kho</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Lưu tự động trên trình duyệt mỗi khi quét mã hoặc chỉnh sửa tồn kho</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="exportHistoryCSV()"
+              class="px-3 py-2 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer">
+              Xuất nhật ký CSV
+            </button>
+            <button onclick="clearHistory()"
+              class="px-3 py-2 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">
+              Xóa nhật ký
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto rounded-xl border border-[var(--border)]">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="border-b border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]">
+                <th class="py-2.5 px-3 font-medium">Thời gian</th>
+                <th class="py-2.5 px-3 font-medium">Mã vạch</th>
+                <th class="py-2.5 px-3 font-medium">Sản phẩm</th>
+                <th class="py-2.5 px-3 font-medium text-center">Biến động</th>
+                <th class="py-2.5 px-3 font-medium text-right">Tồn trước → sau</th>
+                <th class="py-2.5 px-3 font-medium text-right">Ghi chú</th>
+              </tr>
+            </thead>
+            <tbody id="history-tbody" class="divide-y divide-[var(--border)]"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- ==================== MODAL: ADD / EDIT PRODUCT ==================== -->
+  <div id="product-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
+    style="background: color-mix(in srgb, var(--background) 70%, black 30%); backdrop-filter: blur(4px);">
+    <div class="w-full max-w-md rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-4 shadow-xl">
+      <div class="flex items-center justify-between">
+        <h3 id="modal-title" class="text-base font-semibold">Thêm sản phẩm mới</h3>
+        <button onclick="closeProductModal()" class="text-sm text-[var(--muted-foreground)] hover:text-[var(--foreground)] px-2 py-1 cursor-pointer">✕</button>
+      </div>
+
+      <form onsubmit="saveProductForm(event)" class="space-y-3">
+        <input type="hidden" id="form-edit-original-code" value="" />
+
+        <div>
+          <label class="block text-xs font-medium text-[var(--muted-foreground)] mb-1">Mã vạch (Barcode / SKU) *</label>
+          <div class="flex gap-2">
+            <input id="form-code" type="text" required placeholder="VD: 8934563138165 hoặc KHO-001"
+              class="flex-1 px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] font-mono text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+            <button type="button" onclick="fillRandomEAN13()"
+              class="px-2.5 py-2 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer whitespace-nowrap">
+              Tạo mã EAN-13
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-[var(--muted-foreground)] mb-1">Tên sản phẩm *</label>
+          <input id="form-name" type="text" required placeholder="VD: Nước suối Aquafina 500ml"
+            class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-[var(--muted-foreground)] mb-1">Số lượng tồn *</label>
+            <input id="form-qty" type="number" min="0" required value="10"
+              class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] font-mono text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-[var(--muted-foreground)] mb-1">Ngưỡng báo sắp hết</label>
+            <input id="form-min" type="number" min="0" value="5"
+              class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] font-mono text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-[var(--muted-foreground)] mb-1">Đơn vị tính</label>
+            <input id="form-unit" type="text" value="Cái" placeholder="Cái, Thùng, Hộp..."
+              class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-[var(--muted-foreground)] mb-1">Vị trí / Kệ</label>
+            <input id="form-loc" type="text" value="Kệ A1" placeholder="Kệ A1, Kho 2..."
+              class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+          </div>
+        </div>
+
+        <div id="form-error" class="hidden px-3 py-2 rounded-xl text-xs font-medium"
+          style="background: color-mix(in srgb, var(--error) 14%, transparent); color: var(--error); border: 1px solid color-mix(in srgb, var(--error) 35%, transparent);">
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeProductModal()"
+            class="px-4 py-2 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">
+            Hủy
+          </button>
+          <button type="submit"
+            class="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">
+            Lưu sản phẩm
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: BARCODE LABEL PREVIEW & PRINT ==================== -->
+  <div id="label-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
+    style="background: color-mix(in srgb, var(--background) 70%, black 30%); backdrop-filter: blur(4px);">
+    <div class="w-full max-w-sm rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-4 shadow-xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-semibold">Tem mã vạch sản phẩm</h3>
+        <button onclick="closeLabelModal()" class="text-sm text-[var(--muted-foreground)] hover:text-[var(--foreground)] px-2 py-1 cursor-pointer">✕</button>
+      </div>
+      <div id="print-area" class="p-4 rounded-xl bg-white text-black border border-neutral-200 text-center space-y-2">
+        <div id="label-prod-name" class="text-sm font-bold leading-tight"></div>
+        <div id="label-prod-meta" class="text-xs text-neutral-600"></div>
+        <div id="label-svg-wrap" class="flex justify-center py-1"></div>
+      </div>
+      <div class="flex items-center justify-end gap-2">
+        <button onclick="closeLabelModal()" class="px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--background)] cursor-pointer">Đóng</button>
+        <button onclick="window.print()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">In tem</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CONFIRMATION DIALOG ==================== -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
+    style="background: color-mix(in srgb, var(--background) 70%, black 30%); backdrop-filter: blur(4px);">
+    <div class="w-full max-w-sm rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-4 shadow-xl">
+      <div class="flex items-center justify-between gap-2">
+        <h3 id="confirm-title" class="text-base font-semibold">Xác nhận thao tác</h3>
+        <button onclick="closeConfirmModal()" class="text-sm text-[var(--muted-foreground)] hover:text-[var(--foreground)] px-2 py-1 cursor-pointer">✕</button>
+      </div>
+      <p id="confirm-message" class="text-xs sm:text-sm text-[var(--muted-foreground)] leading-relaxed"></p>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button type="button" onclick="closeConfirmModal()"
+          class="px-4 py-2 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">
+          Hủy
+        </button>
+        <button id="confirm-ok-btn" type="button" onclick="executeConfirmAction()"
+          class="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+          Xác nhận
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== TOAST NOTIFICATION ==================== -->
+  <div id="toast" class="hidden fixed bottom-4 right-4 z-50 max-w-sm px-4 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] text-xs sm:text-sm font-medium shadow-lg flex items-center gap-2">
+    <span id="toast-dot" class="w-2 h-2 rounded-full shrink-0"></span>
+    <span id="toast-text"></span>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. STATE & STORAGE
+    // =========================================================================
+    const STORAGE_KEY_INV = 'wh_scanner_inventory_v1';
+    const STORAGE_KEY_HIST = 'wh_scanner_history_v1';
+    const STORAGE_KEY_PREFS = 'wh_scanner_prefs_v1';
+
+    function calcEAN13Check(code12) {
+      let sum = 0;
+      for (let i = 0; i < 12; i++) {
+        const d = parseInt(code12[i], 10);
+        sum += (i % 2 === 0) ? d : d * 3;
+      }
+      return String((10 - (sum % 10)) % 10);
+    }
+
+    function makeEAN13(code12) {
+      const clean = String(code12).replace(/\D/g, '').padEnd(12, '0').slice(0, 12);
+      return clean + calcEAN13Check(clean);
+    }
+
+    const DEFAULT_INVENTORY = [
+      { code: makeEAN13('893456313816'), name: 'Mì Hảo Hảo Tôm Chua Cay (Thùng 30)', qty: 42, min: 10, unit: 'Thùng', loc: 'Kệ A1' },
+      { code: makeEAN13('893458801211'), name: 'Nước suối Aquafina 500ml (Lốc 24)', qty: 18, min: 5, unit: 'Lốc', loc: 'Kệ A2' },
+      { code: makeEAN13('893504950141'), name: 'Sữa Vinamilk Ít Đường (Thùng 48)', qty: 6, min: 8, unit: 'Thùng', loc: 'Kệ B1' },
+      { code: makeEAN13('893467310112'), name: 'Dầu ăn Neptune Light 1L', qty: 25, min: 5, unit: 'Chai', loc: 'Kệ B3' },
+      { code: makeEAN13('893486812345'), name: 'Băng keo trong 5cm x 100y', qty: 85, min: 15, unit: 'Cuộn', loc: 'Kệ C1' },
+      { code: makeEAN13('893521280012'), name: 'Thùng carton 30x20x15cm', qty: 3, min: 10, unit: 'Cái', loc: 'Kệ C2' },
+      { code: makeEAN13('893603602011'), name: 'Giấy in nhiệt K80x45mm', qty: 0, min: 5, unit: 'Cuộn', loc: 'Kệ D1' },
+      { code: 'KHO-TUI-01', name: 'Túi niêm phong 25x35cm (Xấp 100)', qty: 30, min: 8, unit: 'Xấp', loc: 'Kệ C3' }
+    ];
+
+    let inventory = [];
+    let historyLog = [];
+    let sessionScans = [];
+    let prefs = { sound: true, autoFocus: true };
+    let scanMode = 'out'; // 'out' | 'in'
+    let scanStep = 1;
+    let activeTab = 'scanner';
+
+    // Camera state
+    let cameraStream = null;
+    let cameraTimer = null;
+    let lastCameraScan = { code: '', time: 0 };
+
+    function loadData() {
+      try {
+        const rawInv = localStorage.getItem(STORAGE_KEY_INV);
+        inventory = rawInv ? JSON.parse(rawInv) : JSON.parse(JSON.stringify(DEFAULT_INVENTORY));
+        const rawHist = localStorage.getItem(STORAGE_KEY_HIST);
+        historyLog = rawHist ? JSON.parse(rawHist) : [];
+        const rawPrefs = localStorage.getItem(STORAGE_KEY_PREFS);
+        if (rawPrefs) prefs = { ...prefs, ...JSON.parse(rawPrefs) };
+      } catch (e) {
+        inventory = JSON.parse(JSON.stringify(DEFAULT_INVENTORY));
+        historyLog = [];
+      }
+    }
+
+    function saveData() {
+      try {
+        localStorage.setItem(STORAGE_KEY_INV, JSON.stringify(inventory));
+        localStorage.setItem(STORAGE_KEY_HIST, JSON.stringify(historyLog.slice(0, 500)));
+        localStorage.setItem(STORAGE_KEY_PREFS, JSON.stringify(prefs));
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // 2. WEB AUDIO API (SCANNER BEEP SOUNDS)
+    // =========================================================================
+    let audioCtx = null;
+    function getAudioCtx() {
+      if (!audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx) audioCtx = new Ctx();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    function playTone(freq, durationMs, type = 'sine', delayMs = 0, gainVal = 0.14) {
+      if (!prefs.sound) return;
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const start = ctx.currentTime + delayMs / 1000;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(gainVal, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + durationMs / 1000);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + durationMs / 1000 + 0.01);
+    }
+
+    function beepSuccess() {
+      playTone(1850, 75, 'square', 0, 0.08);
+    }
+
+    function beepLowStock() {
+      playTone(1600, 70, 'square', 0, 0.08);
+      playTone(1150, 110, 'square', 90, 0.08);
+    }
+
+    function beepError() {
+      playTone(280, 140, 'sawtooth', 0, 0.12);
+      playTone(220, 180, 'sawtooth', 160, 0.12);
+    }
+
+    // =========================================================================
+    // 3. PURE JS SVG BARCODE GENERATOR (EAN-13 & CODE-39)
+    // =========================================================================
+    const EAN_L = ['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'];
+    const EAN_G = ['0100111','0110011','0011011','0100001','0011101','0111001','0000101','0010001','0001001','0010111'];
+    const EAN_R = ['1110010','1100110','1101100','1000010','1011100','1001110','1010000','1000100','1001000','1110100'];
+    const EAN_PARITY = ['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+
+    const CODE39 = {
+      '0':'nnnwwnwnn','1':'wnnwnnnnw','2':'nnwwnnnnw','3':'wnwwnnnnn','4':'nnnwwnnnw',
+      '5':'wnnwwnnnn','6':'nnwwwnnnn','7':'nnnwnnwnw','8':'wnnwnnwnn','9':'nnwwnnwnn',
+      'A':'wnnnnwnnw','B':'nnwnnwnnw','C':'wnwnnwnnn','D':'nnnnwwnnw','E':'wnnnwwnnn',
+      'F':'nnwnwwnnn','G':'nnnnnwwnw','H':'wnnnnwwnn','I':'nnwnnwwnn','J':'nnnnwwwnn',
+      'K':'wnnnnnnww','L':'nnwnnnnww','M':'wnwnnnnwn','N':'nnnnwnnww','O':'wnnnwnnwn',
+      'P':'nnwnwnnwn','Q':'nnnnnnwww','R':'wnnnnnwwn','S':'nnwnnnwwn','T':'nnnnwnwwn',
+      'U':'wwnnnnnnw','V':'nwwnnnnnw','W':'wwwnnnnnn','X':'nwnnwnnnw','Y':'wwnnwnnnn',
+      'Z':'nwwnwnnnn','-':'nwnnnnwnw','.':'wwnnnnwnn',' ':'nwwnnnwnn','$':'nwnwnwnnn',
+      '/':'nwnwnnnwn','+':'nwnnnwnwn','%':'nnnwnwnwn','*':'nwnnwnwnn'
+    };
+
+    function renderBarcodeSVG(code, height = 44) {
+      const str = String(code).trim();
+      const isEAN13 = /^\d{13}$/.test(str) && calcEAN13Check(str.slice(0, 12)) === str[12];
+      let bits = '';
+
+      if (isEAN13) {
+        const first = parseInt(str[0], 10);
+        const parity = EAN_PARITY[first];
+        bits += '101';
+        for (let i = 1; i <= 6; i++) {
+          const d = parseInt(str[i], 10);
+          bits += parity[i - 1] === 'L' ? EAN_L[d] : EAN_G[d];
+        }
+        bits += '01010';
+        for (let i = 7; i <= 12; i++) {
+          const d = parseInt(str[i], 10);
+          bits += EAN_R[d];
+        }
+        bits += '101';
+      } else {
+        const upper = str.toUpperCase().replace(/[^0-9A-Z\-. $/+%]/g, '-');
+        const wrapped = '*' + upper + '*';
+        for (let c = 0; c < wrapped.length; c++) {
+          const pat = CODE39[wrapped[c]] || CODE39['-'];
+          for (let j = 0; j < 9; j++) {
+            const isBar = j % 2 === 0;
+            const len = pat[j] === 'w' ? 3 : 1;
+            bits += (isBar ? '1' : '0').repeat(len);
+          }
+          if (c < wrapped.length - 1) bits += '0';
+        }
+      }
+
+      const quiet = 8;
+      const totalWidth = bits.length + quiet * 2;
+      let rects = '';
+      let runStart = -1;
+      for (let i = 0; i <= bits.length; i++) {
+        if (i < bits.length && bits[i] === '1') {
+          if (runStart === -1) runStart = i;
+        } else if (runStart !== -1) {
+          rects += `<rect x="${runStart + quiet}" y="4" width="${i - runStart}" height="${height}" fill="#111111"/>`;
+          runStart = -1;
+        }
+      }
+      const svgH = height + 20;
+      return `<svg viewBox="0 0 ${totalWidth} ${svgH}" class="w-full max-w-[210px] h-auto rounded bg-white border border-neutral-200" xmlns="http://www.w3.org/2000/svg">
+        <rect width="${totalWidth}" height="${svgH}" fill="#ffffff"/>
+        ${rects}
+        <text x="${totalWidth / 2}" y="${svgH - 3}" text-anchor="middle" font-family="monospace" font-size="11" fill="#111111">${escapeHTML(str)}</text>
+      </svg>`;
+    }
+
+    // =========================================================================
+    // 4. CORE SCAN & INVENTORY LOGIC
+    // =========================================================================
+    function escapeHTML(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatTime(iso) {
+      const d = new Date(iso);
+      return d.toLocaleTimeString('vi-VN', { hour12: false });
+    }
+
+    function formatDateTime(iso) {
+      const d = new Date(iso);
+      return d.toLocaleString('vi-VN', { hour12: false });
+    }
+
+    function processScan(rawCode, source = 'Quét mã') {
+      const code = String(rawCode || '').trim();
+      if (!code) return;
+
+      const idx = inventory.findIndex(item => item.code.toLowerCase() === code.toLowerCase());
+      const nowIso = new Date().toISOString();
+      const card = document.getElementById('scanner-card');
+
+      // Case 1: Barcode not found
+      if (idx === -1) {
+        beepError();
+        triggerCardPulse(card, false);
+        showLastScanUnknown(code, nowIso);
+        return;
+      }
+
+      const item = inventory[idx];
+      const beforeQty = item.qty;
+      const delta = scanMode === 'out' ? -scanStep : scanStep;
+      const afterQty = beforeQty + delta;
+
+      // Case 2: Not enough stock to deduct
+      if (scanMode === 'out' && afterQty < 0) {
+        beepError();
+        triggerCardPulse(card, false);
+        showLastScanError(item, beforeQty, delta, nowIso);
+        return;
+      }
+
+      // Apply stock update
+      item.qty = afterQty;
+      const entry = {
+        id: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        time: nowIso,
+        code: item.code,
+        name: item.name,
+        unit: item.unit,
+        delta: delta,
+        before: beforeQty,
+        after: afterQty,
+        note: source
+      };
+      historyLog.unshift(entry);
+      sessionScans.unshift(entry);
+      saveData();
+
+      // Audio + Visual feedback
+      const isLow = afterQty <= item.min;
+      if (scanMode === 'out' && isLow) {
+        beepLowStock();
+      } else {
+        beepSuccess();
+      }
+      triggerCardPulse(card, true);
+
+      showLastScanSuccess(entry, item);
+      renderAll();
+    }
+
+    function triggerCardPulse(el, ok) {
+      if (!el) return;
+      el.classList.remove('pulse-ok', 'pulse-err');
+      void el.offsetWidth;
+      el.classList.add(ok ? 'pulse-ok' : 'pulse-err');
+    }
+
+    function showLastScanSuccess(entry, item) {
+      document.getElementById('last-scan-time').textContent = formatTime(entry.time);
+      const isOut = entry.delta < 0;
+      const isLow = entry.after <= item.min;
+      const badgeColor = isOut ? 'var(--primary)' : 'var(--success)';
+      const stockStatus = entry.after === 0
+        ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold" style="background: color-mix(in srgb, var(--error) 16%, transparent); color: var(--error);">Hết hàng</span>`
+        : isLow
+          ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold" style="background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning);">Sắp hết (≤ ${item.min})</span>`
+          : `<span class="px-2 py-0.5 rounded-full text-xs font-semibold" style="background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success);">Còn đủ</span>`;
+
+      document.getElementById('last-scan-content').innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="min-w-0 space-y-1 text-left">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]">${escapeHTML(item.code)}</span>
+              ${stockStatus}
+              <span class="text-xs text-[var(--muted-foreground)]">${escapeHTML(item.loc || '')}</span>
+            </div>
+            <div class="text-base sm:text-lg font-semibold truncate">${escapeHTML(item.name)}</div>
+          </div>
+
+          <div class="flex items-center gap-4 shrink-0">
+            <div class="text-right">
+              <div class="text-xs text-[var(--muted-foreground)]">Thay đổi</div>
+              <div class="text-xl sm:text-2xl font-bold font-mono tabular-nums" style="color: ${badgeColor};">
+                ${entry.delta > 0 ? '+' + entry.delta : entry.delta}
+              </div>
+            </div>
+            <div class="h-9 w-px bg-[var(--border)]"></div>
+            <div class="text-right">
+              <div class="text-xs text-[var(--muted-foreground)]">Tồn kho còn</div>
+              <div class="text-xl sm:text-2xl font-bold font-mono tabular-nums">
+                ${entry.after} <span class="text-xs font-normal text-[var(--muted-foreground)]">${escapeHTML(item.unit)}</span>
+              </div>
+              <div class="text-xs text-[var(--muted-foreground)] font-mono tabular-nums">Trước: ${entry.before}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function showLastScanError(item, beforeQty, delta, nowIso) {
+      document.getElementById('last-scan-time').textContent = formatTime(nowIso);
+      document.getElementById('last-scan-content').innerHTML = `
+        <div class="p-3 rounded-lg text-left flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+          style="background: color-mix(in srgb, var(--error) 12%, transparent); border: 1px solid color-mix(in srgb, var(--error) 35%, transparent);">
+          <div>
+            <div class="text-sm font-semibold" style="color: var(--error);">
+              Không đủ tồn kho để trừ (${beforeQty} &lt; ${Math.abs(delta)})
+            </div>
+            <div class="text-xs text-[var(--foreground)] mt-0.5">
+              ${escapeHTML(item.name)} · Mã: <span class="font-mono">${escapeHTML(item.code)}</span>
+            </div>
+          </div>
+          <button data-code="${escapeHTML(item.code)}" onclick="quickRestock(this.dataset.code)"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0 cursor-pointer">
+            + Nhập thêm vào kho
+          </button>
+        </div>
+      `;
+    }
+
+    function showLastScanUnknown(code, nowIso) {
+      document.getElementById('last-scan-time').textContent = formatTime(nowIso);
+      document.getElementById('last-scan-content').innerHTML = `
+        <div class="p-3 rounded-lg text-left flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+          style="background: color-mix(in srgb, var(--warning) 14%, transparent); border: 1px solid color-mix(in srgb, var(--warning) 38%, transparent);">
+          <div>
+            <div class="text-sm font-semibold" style="color: var(--warning);">
+              Chưa có mã vạch này trong kho
+            </div>
+            <div class="text-xs text-[var(--foreground)] mt-0.5">
+              Mã vừa quét: <span class="font-mono font-semibold">${escapeHTML(code)}</span>
+            </div>
+          </div>
+          <button data-code="${escapeHTML(code)}" onclick="openProductModal(null, this.dataset.code)"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0 cursor-pointer">
+            + Thêm sản phẩm này
+          </button>
+        </div>
+      `;
+    }
+
+    function quickRestock(code) {
+      setMode('in');
+      document.getElementById('barcode-input').value = code;
+      focusScannerInput();
+    }
+
+    function undoScanById(id) {
+      const sIdx = sessionScans.findIndex(e => e.id === id);
+      if (sIdx === -1) return;
+      const entry = sessionScans[sIdx];
+      const item = inventory.find(i => i.code === entry.code);
+      if (item) {
+        item.qty = Math.max(0, item.qty - entry.delta);
+        historyLog.unshift({
+          id: Date.now() + '-undo',
+          time: new Date().toISOString(),
+          code: item.code,
+          name: item.name,
+          unit: item.unit,
+          delta: -entry.delta,
+          before: item.qty + entry.delta,
+          after: item.qty,
+          note: 'Hoàn tác'
+        });
+      }
+      sessionScans.splice(sIdx, 1);
+      saveData();
+      beepSuccess();
+      renderAll();
+    }
+
+    function undoLastScan() {
+      if (sessionScans.length === 0) return;
+      undoScanById(sessionScans[0].id);
+    }
+
+    // =========================================================================
+    // 5. INPUT, HARDWARE FOCUS & CAMERA BARCODE DETECTOR
+    // =========================================================================
+    function handleManualSubmit(e) {
+      e.preventDefault();
+      const input = document.getElementById('barcode-input');
+      const val = input.value.trim();
+      if (val) {
+        processScan(val, scanMode === 'out' ? 'Quét xuất kho' : 'Quét nhập kho');
+        input.value = '';
+      }
+      focusScannerInput();
+    }
+
+    function clearBarcodeInput() {
+      const input = document.getElementById('barcode-input');
+      input.value = '';
+      focusScannerInput();
+    }
+
+    function focusScannerInput() {
+      if (activeTab !== 'scanner') return;
+      const modalOpen = !document.getElementById('product-modal').classList.contains('hidden')
+        || !document.getElementById('label-modal').classList.contains('hidden')
+        || !document.getElementById('confirm-modal').classList.contains('hidden');
+      if (!modalOpen) {
+        document.getElementById('barcode-input').focus();
+      }
+    }
+
+    // Auto-focus lock for USB/Bluetooth HID barcode guns
+    document.addEventListener('click', (e) => {
+      if (!prefs.autoFocus || activeTab !== 'scanner') return;
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (['input', 'button', 'select', 'textarea', 'a', 'label'].includes(tag) || e.target.closest('button')) return;
+      setTimeout(focusScannerInput, 10);
+    });
+
+    async function toggleCamera() {
+      const panel = document.getElementById('camera-panel');
+      if (cameraStream) {
+        stopCamera();
+        return;
+      }
+      panel.classList.remove('hidden');
+      const fallback = document.getElementById('camera-fallback-msg');
+      fallback.classList.add('hidden');
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        fallback.textContent = 'Trình duyệt hoặc môi trường hiện tại không hỗ trợ truy cập Camera. Bạn vẫn có thể dùng máy quét USB/Bluetooth, nhập mã trực tiếp, hoặc bấm vào các tem mã mẫu bên dưới.';
+        fallback.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' },
+          audio: false
+        });
+        const video = document.getElementById('camera-video');
+        video.srcObject = cameraStream;
+        await video.play();
+
+        if (!('BarcodeDetector' in window)) {
+          fallback.textContent = 'Camera đã bật nhưng trình duyệt này chưa hỗ trợ API BarcodeDetector tự động (hỗ trợ tốt trên Chrome Android/Desktop). Hãy dùng máy quét USB/Bluetooth hoặc nhập tay.';
+          fallback.classList.remove('hidden');
+          return;
+        }
+
+        const formats = ['ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e', 'qr_code'];
+        const detector = new window.BarcodeDetector({ formats });
+        const badge = document.getElementById('camera-status-badge');
+
+        cameraTimer = setInterval(async () => {
+          if (!cameraStream || video.readyState < 2) return;
+          try {
+            const barcodes = await detector.detect(video);
+            if (barcodes && barcodes.length > 0) {
+              const code = barcodes[0].rawValue;
+              const now = Date.now();
+              if (code && (code !== lastCameraScan.code || now - lastCameraScan.time > 1600)) {
+                lastCameraScan = { code, time: now };
+                badge.textContent = `Đã đọc mã: ${code}`;
+                processScan(code, 'Camera');
+                setTimeout(() => {
+                  if (cameraStream) badge.textContent = 'Đang đưa mã vạch vào khung đỏ...';
+                }, 1200);
+              }
+            }
+          } catch (err) {}
+        }, 220);
+      } catch (err) {
+        fallback.textContent = 'Không mở được Camera (chưa cấp quyền hoặc không tìm thấy thiết bị camera). Hãy dùng máy quét USB hoặc bấm thử mã mẫu.';
+        fallback.classList.remove('hidden');
+      }
+    }
+
+    function stopCamera() {
+      if (cameraTimer) {
+        clearInterval(cameraTimer);
+        cameraTimer = null;
+      }
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(t => t.stop());
+        cameraStream = null;
+      }
+      document.getElementById('camera-panel').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 6. UI CONTROLS & RENDERING
+    // =========================================================================
+    function switchTab(tab) {
+      activeTab = tab;
+      ['scanner', 'inventory', 'history'].forEach(t => {
+        document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById('tab-btn-' + t);
+        if (t === tab) {
+          btn.style.background = 'var(--primary)';
+          btn.style.color = 'var(--primary-foreground)';
+        } else {
+          btn.style.background = 'transparent';
+          btn.style.color = 'var(--muted-foreground)';
+        }
+      });
+      if (tab !== 'scanner') {
+        stopCamera();
+      } else if (prefs.autoFocus) {
+        setTimeout(focusScannerInput, 30);
+      }
+    }
+
+    function setMode(mode) {
+      scanMode = mode;
+      const outBtn = document.getElementById('mode-out');
+      const inBtn = document.getElementById('mode-in');
+      if (mode === 'out') {
+        outBtn.style.background = 'var(--primary)';
+        outBtn.style.color = 'var(--primary-foreground)';
+        inBtn.style.background = 'transparent';
+        inBtn.style.color = 'var(--muted-foreground)';
+      } else {
+        inBtn.style.background = 'var(--success)';
+        inBtn.style.color = '#ffffff';
+        outBtn.style.background = 'transparent';
+        outBtn.style.color = 'var(--muted-foreground)';
+      }
+      focusScannerInput();
+    }
+
+    function setStep(val) {
+      const n = Math.max(1, Math.min(9999, parseInt(val, 10) || 1));
+      scanStep = n;
+      document.getElementById('custom-step').value = n;
+      document.querySelectorAll('.step-btn').forEach(btn => {
+        const s = parseInt(btn.dataset.step, 10);
+        if (s === n) {
+          btn.style.background = 'var(--primary)';
+          btn.style.color = 'var(--primary-foreground)';
+        } else {
+          btn.style.background = 'transparent';
+          btn.style.color = 'var(--foreground)';
+        }
+      });
+      focusScannerInput();
+    }
+
+    function toggleSound() {
+      prefs.sound = !prefs.sound;
+      saveData();
+      renderPrefs();
+      if (prefs.sound) beepSuccess();
+      focusScannerInput();
+    }
+
+    function toggleAutoFocus() {
+      prefs.autoFocus = !prefs.autoFocus;
+      saveData();
+      renderPrefs();
+      if (prefs.autoFocus) focusScannerInput();
+    }
+
+    function renderPrefs() {
+      document.getElementById('sound-label').textContent = prefs.sound ? 'Âm bíp: Bật' : 'Âm bíp: Tắt';
+      document.getElementById('sound-icon').innerHTML = prefs.sound
+        ? '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>'
+        : '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+      const dot = document.getElementById('autofocus-dot');
+      dot.style.background = prefs.autoFocus ? 'var(--success)' : 'var(--muted-foreground)';
+      document.getElementById('autofocus-label').textContent = prefs.autoFocus ? 'Khóa ô quét: Bật' : 'Khóa ô quét: Tắt';
+    }
+
+    function renderStats() {
+      const totalSkus = inventory.length;
+      const totalUnits = inventory.reduce((s, i) => s + Number(i.qty || 0), 0);
+      const lowCount = inventory.filter(i => i.qty <= i.min).length;
+
+      document.getElementById('stat-skus').textContent = totalSkus;
+      document.getElementById('stat-units').textContent = totalUnits;
+      const lowEl = document.getElementById('stat-low');
+      lowEl.textContent = lowCount;
+      lowEl.style.color = lowCount > 0 ? 'var(--warning)' : 'var(--success)';
+    }
+
+    function renderSampleBarcodes() {
+      const grid = document.getElementById('sample-barcodes-grid');
+      const items = inventory.slice(0, 4);
+      if (items.length === 0) {
+        grid.innerHTML = `
+          <div class="col-span-2 p-4 rounded-xl border border-dashed border-[var(--border)] bg-[var(--background)] text-center space-y-2.5">
+            <div class="text-xs text-[var(--muted-foreground)]">Kho đang trống (chưa có mặt hàng nào).</div>
+            <div class="flex flex-wrap items-center justify-center gap-2">
+              <button type="button" onclick="openProductModal()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">+ Thêm hàng mới</button>
+              <button type="button" onclick="resetDemoData()" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] cursor-pointer">Nạp 8 mã mẫu</button>
+            </div>
+          </div>`;
+        return;
+      }
+      grid.innerHTML = items.map(item => `
+        <button type="button" data-code="${escapeHTML(item.code)}" onclick="processScan(this.dataset.code, 'Tít mã mẫu')"
+          class="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition-colors text-left flex items-center justify-between gap-2.5 cursor-pointer group">
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="text-xs font-semibold truncate group-hover:underline">${escapeHTML(item.name)}</div>
+            <div class="text-xs text-[var(--muted-foreground)] tabular-nums">
+              Tồn: <strong class="text-[var(--foreground)]">${item.qty}</strong> ${escapeHTML(item.unit)}
+            </div>
+            <div class="text-xs font-medium" style="color: var(--primary);">Bấm để tít trừ →</div>
+          </div>
+          <div class="w-24 shrink-0">
+            ${renderBarcodeSVG(item.code, 34)}
+          </div>
+        </button>
+      `).join('');
+    }
+
+    function renderSessionFeed() {
+      const feed = document.getElementById('session-feed');
+      const summary = document.getElementById('session-summary');
+      const undoBtn = document.getElementById('btn-undo-top');
+
+      const outSum = sessionScans.filter(s => s.delta < 0).reduce((a, b) => a + Math.abs(b.delta), 0);
+      const inSum = sessionScans.filter(s => s.delta > 0).reduce((a, b) => a + b.delta, 0);
+      summary.textContent = `${sessionScans.length} lượt · Đã trừ: ${outSum} · Đã nhập: ${inSum}`;
+      undoBtn.disabled = sessionScans.length === 0;
+
+      if (sessionScans.length === 0) {
+        feed.innerHTML = '<div class="text-xs text-[var(--muted-foreground)] text-center py-8 border border-dashed border-[var(--border)] rounded-xl">Lịch sử trừ/nhập kho của phiên làm việc sẽ hiện tại đây.</div>';
+        return;
+      }
+
+      feed.innerHTML = sessionScans.slice(0, 40).map(entry => {
+        const isOut = entry.delta < 0;
+        const deltaColor = isOut ? 'var(--error)' : 'var(--success)';
+        return `
+          <div class="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--background)] flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-semibold truncate">${escapeHTML(entry.name)}</div>
+              <div class="text-xs text-[var(--muted-foreground)] font-mono flex items-center gap-2">
+                <span>${escapeHTML(entry.code)}</span>
+                <span>·</span>
+                <span>${formatTime(entry.time)}</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <div class="text-right">
+                <div class="text-xs font-bold font-mono tabular-nums" style="color: ${deltaColor};">
+                  ${entry.delta > 0 ? '+' + entry.delta : entry.delta}
+                </div>
+                <div class="text-xs text-[var(--muted-foreground)] font-mono tabular-nums">Còn ${entry.after}</div>
+              </div>
+              <button onclick="undoScanById('${entry.id}')" title="Hoàn tác dòng này"
+                class="px-2 py-1 rounded-lg text-xs border border-[var(--border)] bg-[var(--card)] hover:opacity-80 cursor-pointer">
+                ↺
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderLowStock() {
+      const list = document.getElementById('low-stock-list');
+      const badge = document.getElementById('low-stock-badge');
+      const lowItems = inventory.filter(i => i.qty <= i.min).sort((a, b) => a.qty - b.qty);
+
+      badge.textContent = lowItems.length;
+      if (lowItems.length > 0) {
+        badge.style.background = 'color-mix(in srgb, var(--warning) 18%, transparent)';
+        badge.style.color = 'var(--warning)';
+      } else {
+        badge.style.background = 'color-mix(in srgb, var(--success) 16%, transparent)';
+        badge.style.color = 'var(--success)';
+      }
+
+      if (lowItems.length === 0) {
+        list.innerHTML = '<div class="text-xs text-[var(--muted-foreground)] py-2">Tất cả mặt hàng đều đủ tồn kho.</div>';
+        return;
+      }
+
+      list.innerHTML = lowItems.map(item => {
+        const isOut = item.qty === 0;
+        const c = isOut ? 'var(--error)' : 'var(--warning)';
+        return `
+          <div class="px-2.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] flex items-center justify-between gap-2 text-xs">
+            <div class="min-w-0">
+              <div class="font-medium truncate">${escapeHTML(item.name)}</div>
+              <div class="text-[var(--muted-foreground)] font-mono">${escapeHTML(item.code)}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="px-2 py-0.5 rounded-full font-semibold font-mono tabular-nums"
+                style="background: color-mix(in srgb, ${c} 15%, transparent); color: ${c};">
+                ${item.qty} ${escapeHTML(item.unit)}
+              </span>
+              <button data-code="${escapeHTML(item.code)}" onclick="quickRestock(this.dataset.code)" title="Chuyển sang nhập thêm"
+                class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:opacity-80 cursor-pointer">
+                +Nhập
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderInventory() {
+      const q = (document.getElementById('inv-search').value || '').toLowerCase().trim();
+      const filter = document.getElementById('inv-filter').value;
+      const tbody = document.getElementById('inventory-tbody');
+
+      const filtered = inventory.filter(item => {
+        const matchQ = !q || item.name.toLowerCase().includes(q)
+          || item.code.toLowerCase().includes(q)
+          || (item.loc || '').toLowerCase().includes(q);
+        if (!matchQ) return false;
+        if (filter === 'out') return item.qty === 0;
+        if (filter === 'low') return item.qty > 0 && item.qty <= item.min;
+        if (filter === 'ok') return item.qty > item.min;
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-xs text-[var(--muted-foreground)]">Không tìm thấy sản phẩm nào phù hợp.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(item => {
+        const statusBadge = item.qty === 0
+          ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold" style="background: color-mix(in srgb, var(--error) 16%, transparent); color: var(--error);">Hết hàng</span>`
+          : item.qty <= item.min
+            ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold" style="background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning);">Sắp hết</span>`
+            : `<span class="px-2 py-0.5 rounded-full text-xs font-semibold" style="background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success);">Còn hàng</span>`;
+
+        return `
+          <tr class="hover:bg-[var(--background)] transition-colors">
+            <td class="py-2.5 px-3 font-mono text-xs whitespace-nowrap">${escapeHTML(item.code)}</td>
+            <td class="py-2.5 px-3">
+              <div class="font-medium">${escapeHTML(item.name)}</div>
+              <div class="text-xs text-[var(--muted-foreground)]">ĐVT: ${escapeHTML(item.unit)} · Báo khi ≤ ${item.min}</div>
+            </td>
+            <td class="py-2.5 px-3 text-xs text-[var(--muted-foreground)] hidden md:table-cell">${escapeHTML(item.loc || '-')}</td>
+            <td class="py-2.5 px-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
+              <div class="inline-flex items-center gap-1">
+                <button data-code="${escapeHTML(item.code)}" onclick="adjustStock(this.dataset.code, -1)" class="w-6 h-6 rounded border border-[var(--border)] bg-[var(--background)] hover:opacity-80 cursor-pointer">-</button>
+                <span class="min-w-[2.2rem] text-center">${item.qty}</span>
+                <button data-code="${escapeHTML(item.code)}" onclick="adjustStock(this.dataset.code, 1)" class="w-6 h-6 rounded border border-[var(--border)] bg-[var(--background)] hover:opacity-80 cursor-pointer">+</button>
+              </div>
+            </td>
+            <td class="py-2.5 px-3 text-center whitespace-nowrap">${statusBadge}</td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-1.5">
+                <button data-code="${escapeHTML(item.code)}" onclick="openLabelModal(this.dataset.code)" class="px-2 py-1 rounded-lg text-xs border border-[var(--border)] bg-[var(--background)] hover:opacity-80 cursor-pointer">Tem</button>
+                <button data-code="${escapeHTML(item.code)}" onclick="openProductModal(this.dataset.code)" class="px-2 py-1 rounded-lg text-xs border border-[var(--border)] bg-[var(--background)] hover:opacity-80 cursor-pointer">Sửa</button>
+                <button data-code="${escapeHTML(item.code)}" onclick="deleteProduct(this.dataset.code)" class="px-2 py-1 rounded-lg text-xs border border-[var(--border)] bg-[var(--background)] hover:opacity-80 cursor-pointer" style="color: var(--error);">Xóa</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderHistory() {
+      const tbody = document.getElementById('history-tbody');
+      if (historyLog.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-xs text-[var(--muted-foreground)]">Chưa có lịch sử xuất/nhập kho.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = historyLog.slice(0, 150).map(h => {
+        const isOut = h.delta < 0;
+        const c = isOut ? 'var(--error)' : 'var(--success)';
+        return `
+          <tr>
+            <td class="py-2 px-3 font-mono text-xs text-[var(--muted-foreground)] whitespace-nowrap">${formatDateTime(h.time)}</td>
+            <td class="py-2 px-3 font-mono text-xs whitespace-nowrap">${escapeHTML(h.code)}</td>
+            <td class="py-2 px-3 text-xs font-medium">${escapeHTML(h.name)}</td>
+            <td class="py-2 px-3 text-center font-mono text-xs font-bold tabular-nums" style="color: ${c};">
+              ${h.delta > 0 ? '+' + h.delta : h.delta}
+            </td>
+            <td class="py-2 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">${h.before} → <strong>${h.after}</strong></td>
+            <td class="py-2 px-3 text-right text-xs text-[var(--muted-foreground)]">${escapeHTML(h.note || '')}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderAll() {
+      renderStats();
+      renderSampleBarcodes();
+      renderSessionFeed();
+      renderLowStock();
+      renderInventory();
+      renderHistory();
+    }
+
+    // =========================================================================
+    // 7. CRUD, MODALS & CSV EXPORT/IMPORT
+    // =========================================================================
+    function adjustStock(code, delta) {
+      const item = inventory.find(i => i.code === code);
+      if (!item) return;
+      if (delta < 0 && item.qty + delta < 0) {
+        beepError();
+        return;
+      }
+      const before = item.qty;
+      item.qty += delta;
+      historyLog.unshift({
+        id: Date.now() + '-adj',
+        time: new Date().toISOString(),
+        code: item.code,
+        name: item.name,
+        unit: item.unit,
+        delta,
+        before,
+        after: item.qty,
+        note: 'Chỉnh tay'
+      });
+      saveData();
+      renderAll();
+    }
+
+    let toastTimer = null;
+    function showToast(msg, type = 'success') {
+      const toast = document.getElementById('toast');
+      const dot = document.getElementById('toast-dot');
+      const text = document.getElementById('toast-text');
+      text.textContent = msg;
+      dot.style.background = type === 'error' ? 'var(--error)' : type === 'warning' ? 'var(--warning)' : 'var(--success)';
+      toast.classList.remove('hidden');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.add('hidden'), 3200);
+    }
+
+    let pendingConfirmFn = null;
+    function openConfirmModal({ title, message, confirmText = 'Xác nhận', destructive = false, onConfirm }) {
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+      const okBtn = document.getElementById('confirm-ok-btn');
+      okBtn.textContent = confirmText;
+      if (destructive) {
+        okBtn.style.background = 'var(--error)';
+        okBtn.style.color = '#ffffff';
+      } else {
+        okBtn.style.background = 'var(--primary)';
+        okBtn.style.color = 'var(--primary-foreground)';
+      }
+      pendingConfirmFn = onConfirm;
+      document.getElementById('confirm-modal').classList.remove('hidden');
+    }
+
+    function closeConfirmModal() {
+      pendingConfirmFn = null;
+      document.getElementById('confirm-modal').classList.add('hidden');
+      focusScannerInput();
+    }
+
+    function executeConfirmAction() {
+      const fn = pendingConfirmFn;
+      closeConfirmModal();
+      if (typeof fn === 'function') fn();
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!document.getElementById('confirm-modal').classList.contains('hidden')) closeConfirmModal();
+        else if (!document.getElementById('product-modal').classList.contains('hidden')) closeProductModal();
+        else if (!document.getElementById('label-modal').classList.contains('hidden')) closeLabelModal();
+      }
+    });
+
+    function openProductModal(editCode = null, prefillCode = '') {
+      const modal = document.getElementById('product-modal');
+      const title = document.getElementById('modal-title');
+      const origInput = document.getElementById('form-edit-original-code');
+      const codeInput = document.getElementById('form-code');
+      const nameInput = document.getElementById('form-name');
+      const qtyInput = document.getElementById('form-qty');
+      const minInput = document.getElementById('form-min');
+      const unitInput = document.getElementById('form-unit');
+      const locInput = document.getElementById('form-loc');
+      const errBox = document.getElementById('form-error');
+      errBox.classList.add('hidden');
+      errBox.textContent = '';
+
+      if (editCode) {
+        const item = inventory.find(i => i.code === editCode);
+        if (!item) return;
+        title.textContent = 'Cập nhật sản phẩm';
+        origInput.value = item.code;
+        codeInput.value = item.code;
+        nameInput.value = item.name;
+        qtyInput.value = item.qty;
+        minInput.value = item.min;
+        unitInput.value = item.unit || 'Cái';
+        locInput.value = item.loc || '';
+      } else {
+        title.textContent = 'Thêm sản phẩm mới';
+        origInput.value = '';
+        codeInput.value = prefillCode || '';
+        nameInput.value = '';
+        qtyInput.value = 10;
+        minInput.value = 5;
+        unitInput.value = 'Cái';
+        locInput.value = 'Kệ A1';
+      }
+      modal.classList.remove('hidden');
+      setTimeout(() => (prefillCode ? nameInput.focus() : codeInput.focus()), 30);
+    }
+
+    function closeProductModal() {
+      document.getElementById('product-modal').classList.add('hidden');
+      focusScannerInput();
+    }
+
+    function fillRandomEAN13() {
+      const rand9 = String(Math.floor(100000000 + Math.random() * 900000000));
+      document.getElementById('form-code').value = makeEAN13('893' + rand9);
+    }
+
+    function saveProductForm(e) {
+      e.preventDefault();
+      const origCode = document.getElementById('form-edit-original-code').value.trim();
+      const code = document.getElementById('form-code').value.trim();
+      const name = document.getElementById('form-name').value.trim();
+      const qty = Math.max(0, parseInt(document.getElementById('form-qty').value, 10) || 0);
+      const min = Math.max(0, parseInt(document.getElementById('form-min').value, 10) || 0);
+      const unit = document.getElementById('form-unit').value.trim() || 'Cái';
+      const loc = document.getElementById('form-loc').value.trim();
+      const errBox = document.getElementById('form-error');
+
+      if (!code || !name) return;
+
+      const duplicate = inventory.find(i => i.code.toLowerCase() === code.toLowerCase() && i.code !== origCode);
+      if (duplicate) {
+        errBox.textContent = 'Mã vạch này đã tồn tại cho sản phẩm: ' + duplicate.name;
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      if (origCode) {
+        const item = inventory.find(i => i.code === origCode);
+        if (item) {
+          const before = item.qty;
+          item.code = code;
+          item.name = name;
+          item.qty = qty;
+          item.min = min;
+          item.unit = unit;
+          item.loc = loc;
+          if (before !== qty) {
+            historyLog.unshift({
+              id: Date.now() + '-edit',
+              time: new Date().toISOString(),
+              code, name, unit,
+              delta: qty - before,
+              before,
+              after: qty,
+              note: 'Sửa tồn kho'
+            });
+          }
+        }
+        showToast(`Đã cập nhật "${name}"`);
+      } else {
+        inventory.unshift({ code, name, qty, min, unit, loc });
+        historyLog.unshift({
+          id: Date.now() + '-new',
+          time: new Date().toISOString(),
+          code, name, unit,
+          delta: qty,
+          before: 0,
+          after: qty,
+          note: 'Thêm hàng mới'
+        });
+        showToast(`Đã thêm "${name}" vào kho`);
+      }
+      saveData();
+      closeProductModal();
+      renderAll();
+    }
+
+    function deleteProduct(code) {
+      const item = inventory.find(i => i.code === code);
+      if (!item) return;
+      openConfirmModal({
+        title: 'Xóa mặt hàng khỏi kho?',
+        message: `Bạn có chắc muốn xóa "${item.name}" (mã: ${item.code})? Thao tác này sẽ bỏ mặt hàng khỏi danh sách tồn kho.`,
+        confirmText: 'Xóa mặt hàng',
+        destructive: true,
+        onConfirm: () => {
+          inventory = inventory.filter(i => i.code !== code);
+          saveData();
+          renderAll();
+          showToast(`Đã xóa "${item.name}" khỏi kho`);
+        }
+      });
+    }
+
+    function openLabelModal(code) {
+      const item = inventory.find(i => i.code === code);
+      if (!item) return;
+      document.getElementById('label-prod-name').textContent = item.name;
+      document.getElementById('label-prod-meta').textContent = `ĐVT: ${item.unit} · Vị trí: ${item.loc || '-'}`;
+      document.getElementById('label-svg-wrap').innerHTML = renderBarcodeSVG(item.code, 56);
+      document.getElementById('label-modal').classList.remove('hidden');
+    }
+
+    function closeLabelModal() {
+      document.getElementById('label-modal').classList.add('hidden');
+      focusScannerInput();
+    }
+
+    function resetAllToFresh() {
+      openConfirmModal({
+        title: 'Xóa hết dữ liệu như web mới?',
+        message: 'Toàn bộ sản phẩm trong kho, nhật ký xuất/nhập và phiên quét sẽ bị xóa trắng về 0 để bạn nhập lại từ đầu.',
+        confirmText: 'Xóa hết dữ liệu',
+        destructive: true,
+        onConfirm: () => {
+          inventory = [];
+          historyLog = [];
+          sessionScans = [];
+          prefs = { sound: true, autoFocus: true };
+          document.getElementById('barcode-input').value = '';
+          document.getElementById('inv-search').value = '';
+          document.getElementById('inv-filter').value = 'all';
+          document.getElementById('last-scan-time').textContent = '--:--:--';
+          document.getElementById('last-scan-content').innerHTML = 'Chưa có lượt quét nào. Hãy thêm sản phẩm mới vào kho rồi bắt đầu quét.';
+          setMode('out');
+          setStep(1);
+          renderPrefs();
+          saveData();
+          renderAll();
+          showToast('Đã xóa trắng toàn bộ dữ liệu như web mới');
+        }
+      });
+    }
+
+    function resetDemoData() {
+      openConfirmModal({
+        title: 'Khôi phục dữ liệu mẫu?',
+        message: 'Danh sách mặt hàng hiện tại sẽ được thay bằng 8 sản phẩm mẫu ban đầu.',
+        confirmText: 'Khôi phục mẫu',
+        destructive: true,
+        onConfirm: () => {
+          inventory = JSON.parse(JSON.stringify(DEFAULT_INVENTORY));
+          saveData();
+          renderAll();
+          showToast('Đã khôi phục danh sách sản phẩm mẫu');
+        }
+      });
+    }
+
+    function clearHistory() {
+      openConfirmModal({
+        title: 'Xóa toàn bộ nhật ký?',
+        message: 'Toàn bộ lịch sử xuất/nhập kho và phiên quét hiện tại sẽ bị xóa vĩnh viễn.',
+        confirmText: 'Xóa nhật ký',
+        destructive: true,
+        onConfirm: () => {
+          historyLog = [];
+          sessionScans = [];
+          saveData();
+          renderAll();
+          showToast('Đã xóa toàn bộ nhật ký kho');
+        }
+      });
+    }
+
+    function downloadCSV(filename, rows) {
+      const csv = '\uFEFF' + rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function exportInventoryCSV() {
+      const rows = [['MaVach', 'TenSanPham', 'TonKho', 'NguongBao', 'DonVi', 'ViTri']];
+      inventory.forEach(i => rows.push([i.code, i.name, i.qty, i.min, i.unit, i.loc]));
+      downloadCSV('ton_kho_' + new Date().toISOString().slice(0, 10) + '.csv', rows);
+    }
+
+    function exportHistoryCSV() {
+      const rows = [['ThoiGian', 'MaVach', 'TenSanPham', 'BienDong', 'TonTruoc', 'TonSau', 'GhiChu']];
+      historyLog.forEach(h => rows.push([formatDateTime(h.time), h.code, h.name, h.delta, h.before, h.after, h.note]));
+      downloadCSV('nhat_ky_kho_' + new Date().toISOString().slice(0, 10) + '.csv', rows);
+    }
+
+    function parseCSVLine(line) {
+      const result = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (inQuotes) {
+          if (ch === '"' && line[i + 1] === '"') {
+            cur += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            cur += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ',') {
+            result.push(cur.trim());
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+      }
+      result.push(cur.trim());
+      return result;
+    }
+
+    function importInventoryCSV(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        const text = (evt.target.result || '').replace(/^\uFEFF/, '');
+        const lines = text.split(/\r?\n/).filter(l => l.trim());
+        let added = 0, updated = 0;
+        for (let i = 1; i < lines.length; i++) {
+          const cols = parseCSVLine(lines[i]);
+          if (cols.length < 3) continue;
+          const code = cols[0] || '';
+          const name = cols[1] || '';
+          const qty = Math.max(0, parseInt(cols[2], 10) || 0);
+          const min = Math.max(0, parseInt(cols[3], 10) || 5);
+          const unit = cols[4] || 'Cái';
+          const loc = cols[5] || '';
+          if (!code || !name) continue;
+          const existing = inventory.find(x => x.code.toLowerCase() === code.toLowerCase());
+          if (existing) {
+            existing.name = name; existing.qty = qty; existing.min = min; existing.unit = unit; existing.loc = loc;
+            updated++;
+          } else {
+            inventory.push({ code, name, qty, min, unit, loc });
+            added++;
+          }
+        }
+        saveData();
+        renderAll();
+        showToast(`Đã nhập CSV: thêm mới ${added}, cập nhật ${updated} sản phẩm`);
+      };
+      reader.readAsText(file, 'UTF-8');
+      e.target.value = '';
+    }
+
+    // =========================================================================
+    // INIT
+    // =========================================================================
+    loadData();
+    renderPrefs();
+    setMode('out');
+    setStep(1);
+    switchTab('scanner');
+    renderAll();
+  </script>
+</body>
+</html>
